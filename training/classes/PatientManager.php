@@ -34,15 +34,16 @@ class PatientManager {
 
         if ($keyword != '') {
             $safe = db_escape($keyword);
-            // INTENTIONAL BUG: Missing parentheses around OR conditions -> cross-tenant leak!
-            $sql .= " AND first_name LIKE '%" . $safe . "%' OR last_name LIKE '%" . $safe . "%' OR mrn = '" . $safe . "'";
+            // MED-101 FIX: OR conditions wrapped in parentheses so they stay inside the tenant_id filter.
+            $sql .= " AND (first_name LIKE '%" . $safe . "%' OR last_name LIKE '%" . $safe . "%' OR mrn = '" . $safe . "')";
         }
 
         // INTENTIONAL PHP 8.0 COMPARISON TRAP:
         // Legacy callers sometimes pass '0' or '' meaning "all statuses", or pass 'pending'/'active'.
         // In PHP 5.6: ('pending' == 0) is TRUE, so filtering by status='pending' was accidentally skipped!
         // In PHP 8.0: ('pending' == 0) is FALSE, changing runtime behaviour!
-        if ($status != '' && $status != 0) {
+        // MED-101 FIX: strict string comparison -> '' / '0' / null mean "all statuses" on both PHP 5.6 and 8.3.
+        if ((string)$status !== '' && (string)$status !== '0') {
             $sql .= " AND status = '" . db_escape($status) . "'";
         }
 
