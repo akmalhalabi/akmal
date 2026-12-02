@@ -1,21 +1,29 @@
 <?php
+
+declare(strict_types=1);
+
 /**
- * MedCare CRM - Entry Point & Login / Dashboard (PHP 5.6)
+ * MedCare CRM - Entry Point & Login / Dashboard (PHP 8.3)
  */
 
-require_once dirname(__FILE__) . '/../config/config.php';
-require_once dirname(__FILE__) . '/../includes/auth.php';
+require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../includes/auth.php';
 
 $error = '';
 
-if (isset($_GET['action']) && $_GET['action'] == 'logout') {
-    session_destroy();
+if (($_GET['action'] ?? '') === 'logout') {
+    logout_user();
     header('Location: index.php');
     exit;
 }
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['username'])) {
-    if (authenticate_user($_POST['username'], $_POST['password'])) {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['username'])) {
+    // Non-string input (missing field, or username[]=x) must not reach the string-typed
+    // authenticate_user() signature, which would throw a TypeError under PHP 8.
+    $username = is_string($_POST['username']) ? trim($_POST['username']) : '';
+    $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+
+    if (authenticate_user($username, $password)) {
         header('Location: patients.php');
         exit;
     } else {
@@ -36,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['username'])) {
     <?php endif; ?>
 
     <?php if (current_user_id() > 0): ?>
-        <p>Logged in as <strong><?php echo htmlspecialchars($_SESSION['full_name']); ?></strong> (Tenant #<?php echo current_tenant_id(); ?>)</p>
+        <p>Logged in as <strong><?php echo htmlspecialchars((string) ($_SESSION['full_name'] ?? '')); ?></strong> (Tenant #<?php echo current_tenant_id(); ?>)</p>
         <ul>
             <li><a href="patients.php">Patients Directory</a></li>
             <li><a href="appointments.php">Appointments</a></li>
