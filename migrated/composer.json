@@ -1,0 +1,26 @@
+{
+    "name": "medcare/crm",
+    "description": "MedCare Medical CRM — PHP 8.3+ migration target (PDO, strict types)",
+    "type": "project",
+    "require": {
+        "php": "^8.3",
+        "ext-json": "*",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*"
+    },
+    "require-dev": {
+        "ext-mysqli": "*",
+        "phpunit/phpunit": "^12.5"
+    },
+    "autoload": {
+        "classmap": [
+            "classes/"
+        ]
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "scripts": {
+        "test": "phpunit"
+    }
+}

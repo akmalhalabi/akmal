@@ -1,0 +1,7 @@
+.env
+vendor/
+.phpunit.cache/
+
+# Sensitive / generated — never commit
+database/trainees_credentials.csv
+logs/*.log

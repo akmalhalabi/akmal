@@ -1,0 +1,36 @@
+# Database is hosted remotely (see .env). Docker Compose reads ./.env automatically
+# and substitutes the ${...} values below at `docker compose up` time.
+
+services:
+  php56-legacy:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.php56
+    container_name: medcare_php56
+    ports:
+      - "8056:80"
+    environment:
+      DB_HOST: ${DB_HOST:?DB_HOST is not set in .env}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:?DB_USER is not set in .env}
+      DB_PASS: ${DB_PASS:?DB_PASS is not set in .env}
+      DB_NAME: ${DB_NAME:?DB_NAME is not set in .env}
+    volumes:
+      - .:/var/www/html
+
+  php83-target:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.php83
+    container_name: medcare_php83
+    ports:
+      - "8083:80"
+    environment:
+      DB_HOST: ${DB_HOST:?DB_HOST is not set in .env}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:?DB_USER is not set in .env}
+      DB_PASS: ${DB_PASS:?DB_PASS is not set in .env}
+      # PHP 8.3 target points at the migrated (strict-mode) database
+      DB_NAME: ${DB_NAME_MIGRATED:?DB_NAME_MIGRATED is not set in .env}
+    volumes:
+      - .:/var/www/html
