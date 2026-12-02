@@ -108,9 +108,8 @@ final class PatientManager
         $mrn        = sanitize_input(self::field($data, 'mrn'));
         $first_name = sanitize_input(self::field($data, 'first_name'));
         $last_name  = sanitize_input(self::field($data, 'last_name'));
-        $dob        = self::field($data, 'dob');
-        $dob        = !empty($dob) ? $dob : null; // was '0000-00-00'; column is DATE NULL
-        $gender     = self::field($data, 'gender') ?? '';
+        $dob        = self::dateOrNull(self::field($data, 'dob'));   // column is DATE NULL
+        $gender     = self::gender(self::field($data, 'gender'));    // column is ENUM('M','F','O') NOT NULL
         $national_id = sanitize_input(self::field($data, 'national_id'));
         $phone      = sanitize_input(self::field($data, 'phone'));
         $email      = sanitize_input(self::field($data, 'email'));
@@ -153,5 +152,34 @@ final class PatientManager
     {
         $value = $data[$key] ?? null;
         return is_scalar($value) ? (string) $value : null;
+    }
+
+    /**
+     * A real calendar date in Y-m-d form, otherwise null.
+     *
+     * Previously any non-empty string was bound as-is. Under the legacy non-strict sql_mode
+     * (config/db.php) MariaDB silently stores an invalid value as '0000-00-00'; once sql_mode is
+     * tightened (STRICT_TRANS_TABLES, MariaDB's default) the INSERT fails instead.
+     */
+    private static function dateOrNull(?string $value): ?string
+    {
+        $value = trim($value ?? '');
+        if ($value === '') {
+            return null;
+        }
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        return ($date !== false && $date->format('Y-m-d') === $value) ? $value : null;
+    }
+
+    /**
+     * Normalises gender to the ENUM('M','F','O') domain; anything else becomes the column default 'O'.
+     *
+     * Previously a missing value was bound as '' — which non-strict MariaDB stores as the invalid
+     * ENUM index 0 (displayed as '') and strict mode rejects outright.
+     */
+    private static function gender(?string $value): string
+    {
+        $value = strtoupper(trim($value ?? ''));
+        return in_array($value, ['M', 'F', 'O'], true) ? $value : 'O';
     }
 }

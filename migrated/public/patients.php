@@ -68,7 +68,7 @@ foreach ($patients as $p) {
         <a href="reports.php">Reports</a>
     </p>
 
-    <?php if ($message != ''): ?>
+    <?php if ($message !== ''): ?>
         <p><strong><?php echo e($message); ?></strong></p>
     <?php endif; ?>
 
