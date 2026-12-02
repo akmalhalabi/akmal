@@ -123,6 +123,8 @@ function encrypt_note_legacy(string $plaintext): string
 function log_crm_event(string $level, string $message, array $context = []): void
 {
     $timestamp = date('Y-m-d H:i:s');
-    $line = sprintf("[%s] [%s] %s %s\n", $timestamp, strtoupper($level), $message, json_encode($context));
+    // Legacy rows may hold non-UTF-8 bytes; without the flag json_encode() returns false and the context is lost.
+    $json = json_encode($context, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+    $line = sprintf("[%s] [%s] %s %s\n", $timestamp, strtoupper($level), $message, $json === false ? '{}' : $json);
     @file_put_contents(LOG_FILE, $line, FILE_APPEND);
 }

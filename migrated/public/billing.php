@@ -12,13 +12,16 @@ $tenant_id = current_tenant_id();
 $billing   = new BillingManager($tenant_id);
 $notice    = '';
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && $_POST['action'] == 'record_payment') {
+$is_post = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+$action  = $is_post && is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+
+if ($action === 'record_payment') {
     $res = $billing->recordPayment(
-        $_POST['invoice_id'],
-        $_POST['amount'],
-        $_POST['payment_method'],
+        $_POST['invoice_id'] ?? 0,
+        $_POST['amount'] ?? 0,
+        is_string($_POST['payment_method'] ?? null) ? $_POST['payment_method'] : '',
         current_user_id(),
-        isset($_POST['card_number']) ? $_POST['card_number'] : ''
+        is_string($_POST['card_number'] ?? null) ? $_POST['card_number'] : ''
     );
     if (isset($res['error'])) {
         $notice = 'Payment error: ' . $res['error'];
@@ -27,17 +30,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && $_POST['action'] == 'record_payment'
     }
 }
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && $_POST['action'] == 'preview_total') {
+if ($action === 'preview_total') {
     $calc = calculate_invoice_total(
-        (float)$_POST['discount_percent'],
-        (float)$_POST['subtotal'],
-        (float)$_POST['insurance_coverage']
+        (float) ($_POST['discount_percent'] ?? 0),
+        (float) ($_POST['subtotal'] ?? 0),
+        (float) ($_POST['insurance_coverage'] ?? 0)
     );
     $notice = 'Preview Total Due: $' . number_format($calc['total_due'], 2)
             . ' (Tax: $' . number_format($calc['tax_amount'], 2) . ')';
 }
 
-$status   = isset($_GET['status']) ? $_GET['status'] : null;
+$status   = is_string($_GET['status'] ?? null) ? $_GET['status'] : null;
 $invoices = $billing->listInvoices($status);
 ?>
 <!DOCTYPE html>

@@ -1,46 +1,66 @@
 <?php
+
+declare(strict_types=1);
+
 /**
- * Legacy BillingManager (PHP 5.6 style)
+ * BillingManager — PHP 8.3 / PDO.
  *
- * Intentional issues for training:
- *  - PHP 4-style constructor (removed in PHP 8.0)
- *  - create_function() for sorting invoices (deprecated PHP 7.2, removed PHP 8.0)
- *  - count() called on possibly-null variable (TypeError in PHP 8.0)
- *  - Missing database transaction in recordPayment() (Module 8 exercise)
+ * PHP 5.6 -> 8.x blockers resolved:
+ *  - PHP 4-style constructor BillingManager() (no longer a constructor since PHP 8.0, so tenant_id
+ *    stayed NULL and every query lost its tenant scope) -> __construct(int)
+ *  - `var $tenant_id` -> typed property
+ *  - create_function() sort (removed PHP 8.0) -> arrow function with <=>
+ *  - count() on null (TypeError PHP 8.0) in countBillableItems()
+ *  - listInvoices(): string-built SQL + db_escape() -> prepared statement, tenant-scoped join
+ *
+ * Still open (separate, non-compat work):
+ *  - recordPayment() builds SQL by string interpolation and uses raw START TRANSACTION/COMMIT
+ *    instead of db_transaction() + bound parameters (CLAUDE.md rule 3).
  *  - Ticket MED-103: Partial payment status & overpayment edge cases
  */
 
-require_once dirname(__FILE__) . '/../config/db.php';
-require_once dirname(__FILE__) . '/../includes/helpers.php';
+require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../includes/helpers.php';
 
-class BillingManager {
-    var $tenant_id;
+class BillingManager
+{
+    public int $tenant_id;
 
-    // PHP 4-style constructor
-    function BillingManager($tenant_id) {
-        $this->tenant_id = (int)$tenant_id;
+    public function __construct(int $tenant_id)
+    {
+        // Fail closed: current_tenant_id() returns 0 when the session has no tenant.
+        if ($tenant_id <= 0) {
+            throw new InvalidArgumentException('A valid tenant id is required.');
+        }
+        $this->tenant_id = $tenant_id;
     }
 
-    function listInvoices($status = null) {
-        $sql = "SELECT i.*, p.first_name, p.last_name, p.mrn "
-             . "FROM invoices i "
-             . "JOIN patients p ON p.id = i.patient_id "
-             . "WHERE i.tenant_id = " . $this->tenant_id;
+    /**
+     * Invoices for this tenant, highest total_due first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listInvoices(?string $status = null): array
+    {
+        $sql = 'SELECT i.*, p.first_name, p.last_name, p.mrn '
+             . 'FROM invoices i '
+             . 'JOIN patients p ON p.id = i.patient_id AND p.tenant_id = i.tenant_id '
+             . 'WHERE i.tenant_id = ?';
+        $params = [$this->tenant_id];
 
         if ($status !== null && $status !== '') {
-            $sql .= " AND i.status = '" . db_escape($status) . "'";
+            $sql .= ' AND i.status = ?';
+            $params[] = $status;
         }
 
-        $res = db_query($sql);
-        $invoices = db_fetch_all($res);
+        $invoices = db_fetch_all(db_query($sql, $params));
 
-        // Removed in PHP 8.0: create_function()
-        if (count($invoices) > 1) {
-            usort($invoices, create_function('$a, $b', '
-                if ($a["total_due"] == $b["total_due"]) return 0;
-                return ($a["total_due"] < $b["total_due"]) ? 1 : -1;
-            '));
-        }
+        // Was create_function() (removed PHP 8.0). Same order: total_due descending.
+        // Cast because PDO returns DECIMAL as string (ATTR_STRINGIFY_FETCHES).
+        usort(
+            $invoices,
+            static fn (array $a, array $b): int => (float) $b['total_due'] <=> (float) $a['total_due']
+        );
 
         return $invoices;
     }
@@ -53,7 +73,7 @@ class BillingManager {
      *  - Allows overpayment without validation
      *  - Uses string interpolation instead of prepared statements
      */
-    function recordPayment($invoice_id, $amount, $payment_method, $recorded_by, $card_number = '') {
+    public function recordPayment($invoice_id, $amount, $payment_method, $recorded_by, $card_number = '') {
         $invoice_id = (int)$invoice_id;
         $amount     = (float)$amount;
         $method     = db_escape($payment_method);
@@ -130,9 +150,10 @@ class BillingManager {
     }
 
     /**
-     * Count line items (PHP 8.0 TypeError when $items is null).
+     * Count line items. Null/non-countable input counts as 0 (count(null) is a TypeError in PHP 8.0).
      */
-    function countBillableItems($items = null) {
-        return count($items);
+    public function countBillableItems(mixed $items = null): int
+    {
+        return is_countable($items) ? count($items) : 0;
     }
 }
