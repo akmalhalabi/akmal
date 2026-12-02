@@ -3,28 +3,17 @@
 declare(strict_types=1);
 
 /**
- * Authentication & Multi-Tenant Session Helpers (PHP 8.3, PDO, bcrypt)
+ * Authentication & Multi-Tenant Session Helpers (PHP 8.3, PDO, Argon2id)
  *
  * Session values are stored with normalised scalar types because PDO is configured with
  * ATTR_STRINGIFY_FETCHES (see config/db.php): ids arrive as strings and are cast to int here,
  * so every caller of current_tenant_id()/current_user_id() gets a real int under strict_types.
+ *
+ * Password hashing policy (Argon2id, 64 MiB / t=4 / p=1) lives in includes/password.php.
  */
 
 require_once __DIR__ . '/../config/db.php';
-
-/**
- * Password hashing policy. The seeded hashes are bcrypt cost 12; PHP 8.3's PASSWORD_DEFAULT
- * cost is 10, so without explicit options password_needs_rehash() would DOWNGRADE them on login.
- */
-const AUTH_PASSWORD_ALGO    = PASSWORD_BCRYPT;
-const AUTH_PASSWORD_OPTIONS = ['cost' => 12];
-
-/**
- * Throwaway bcrypt hash (same cost as real hashes) of a random value nobody knows.
- * Verified against when the username does not exist so both failure paths take the same time
- * (prevents username enumeration by timing).
- */
-const AUTH_DUMMY_HASH = '$2y$12$9a9qsttMmKdpDL9QXn8aCelsHXFdmiQf0e4MYDQgQZuWrprlQ.Ve.';
+require_once __DIR__ . '/password.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start([
@@ -42,7 +31,8 @@ function authenticate_user(string $username, string $password): bool
         return false;
     }
 
-    // Look up by username only (prepared statement), then verify the bcrypt hash in PHP.
+    // Look up by username only (prepared statement), then verify the hash in PHP.
+    // password_verify() handles both Argon2id and not-yet-upgraded bcrypt hashes.
     // `users` is not one of the tenant-scoped tables in CLAUDE.md; username is globally unique
     // (uq_username) and the user's own tenant_id is what scopes the session.
     $sql = 'SELECT id, tenant_id, username, full_name, role, password_hash '
@@ -68,11 +58,11 @@ function authenticate_user(string $username, string $password): bool
         return false;
     }
 
-    // Transparently upgrade the hash if the cost/algorithm defaults have changed.
-    if (password_needs_rehash($hash, AUTH_PASSWORD_ALGO, AUTH_PASSWORD_OPTIONS)) {
+    // Transparently upgrade legacy bcrypt (or outdated Argon2id parameters) to the current policy.
+    if (auth_password_needs_rehash($hash)) {
         db_query(
             'UPDATE users SET password_hash = ? WHERE id = ? AND tenant_id = ?',
-            [password_hash($password, AUTH_PASSWORD_ALGO, AUTH_PASSWORD_OPTIONS), $userId, $tenantId]
+            [auth_hash_password($password), $userId, $tenantId]
         );
     }
 
