@@ -1,7 +1,15 @@
 FROM php:8.3-apache
 
-# Target PHP 8.3 extensions (no ext-mysql, no ext-mcrypt)
+# Target PHP 8.3 extensions (no ext-mysql, no ext-mcrypt).
+# mysqli is only needed by the test suite (composer.json require-dev: ext-mysqli).
 RUN docker-php-ext-install pdo pdo_mysql mysqli
+
+# Composer + unzip: the pre-launch gate installs dev dependencies (PHPUnit) when vendor/ is absent.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=composer:2.8 /usr/bin/composer /usr/bin/composer
+ENV COMPOSER_ALLOW_SUPERUSER=1
 
 # Serve from /var/www/html/public
 RUN sed -i 's!/var/www/html!/var/www/html/public!g' /etc/apache2/sites-available/000-default.conf
@@ -11,4 +19,14 @@ RUN sed -i 's!/var/www/html!/var/www/html/public!g' /etc/apache2/sites-available
 RUN printf 'PassEnv DB_HOST DB_PORT DB_USER DB_PASS DB_NAME\n' > /etc/apache2/conf-available/db-env.conf \
     && a2enconf db-env
 
+# Pre-launch test gate: tests/tests.php must pass before Apache starts.
+# Copied outside /var/www/html so the bind mount cannot hide it; CRLF stripped for Windows checkouts.
+COPY docker/entrypoint-php83.sh /usr/local/bin/medcare-entrypoint
+RUN sed -i 's/\r$//' /usr/local/bin/medcare-entrypoint \
+    && chmod +x /usr/local/bin/medcare-entrypoint
+
 WORKDIR /var/www/html
+
+# Setting ENTRYPOINT clears the base image's CMD, so restate it.
+ENTRYPOINT ["medcare-entrypoint"]
+CMD ["apache2-foreground"]

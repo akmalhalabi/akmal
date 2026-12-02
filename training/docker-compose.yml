@@ -18,11 +18,15 @@ services:
     volumes:
       - .:/var/www/html
 
+  # PHP 8.3 target runs the MIGRATED code base (../migrated). Its entrypoint runs the
+  # pre-launch test gate (migrated/tests/tests.php) and only starts Apache if it passes;
+  # on failure the container exits and is not restarted.
   php83-target:
     build:
-      context: .
+      context: ../migrated
       dockerfile: docker/Dockerfile.php83
     container_name: medcare_php83
+    restart: "no"
     ports:
       - "8083:80"
     environment:
@@ -32,5 +36,7 @@ services:
       DB_PASS: ${DB_PASS:?DB_PASS is not set in .env}
       # PHP 8.3 target points at the migrated (strict-mode) database
       DB_NAME: ${DB_NAME_MIGRATED:?DB_NAME_MIGRATED is not set in .env}
+      # Read by tests/bootstrap.php and tests/tests.php so tests never hit the legacy database
+      DB_NAME_MIGRATED: ${DB_NAME_MIGRATED:?DB_NAME_MIGRATED is not set in .env}
     volumes:
-      - .:/var/www/html
+      - ../migrated:/var/www/html
