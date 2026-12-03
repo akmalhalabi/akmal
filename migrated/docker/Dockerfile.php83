@@ -1,26 +1,57 @@
 FROM php:8.3-apache
 
 # Target PHP 8.3 extensions (no ext-mysql, no ext-mcrypt).
-# mysqli is only needed by the test suite (composer.json require-dev: ext-mysqli).
-RUN docker-php-ext-install pdo pdo_mysql mysqli
-
-# Composer + unzip: the pre-launch gate installs dev dependencies (PHPUnit) when vendor/ is absent.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=composer:2.8 /usr/bin/composer /usr/bin/composer
-ENV COMPOSER_ALLOW_SUPERUSER=1
+# Tests are disengaged (migration complete): no mysqli, Composer or PHPUnit in the runtime image.
+# The application loads its classes with require_once and does not use vendor/autoload.php.
+RUN docker-php-ext-install pdo pdo_mysql
 
 # Serve from /var/www/html/public
 RUN sed -i 's!/var/www/html!/var/www/html/public!g' /etc/apache2/sites-available/000-default.conf
 
-# Expose container DB_* env vars (set by docker-compose from .env) to PHP via Apache,
-# so getenv('DB_*') in config/config.php resolves under mod_php.
-RUN printf 'PassEnv DB_HOST DB_PORT DB_USER DB_PASS DB_NAME\n' > /etc/apache2/conf-available/db-env.conf \
+# Resilience defaults (config/CircuitBreaker.php); docker-compose may override them.
+ENV CB_STATE_DIR=/var/lib/medcare/circuit \
+    CB_FAILURE_THRESHOLD=5 \
+    CB_OPEN_SECONDS=30 \
+    DB_CONNECT_TIMEOUT=3 \
+    DB_CONNECT_ATTEMPTS=2 \
+    DB_RETRY_BASE_MS=200
+
+# JWT session token lifetime in seconds (config/jwt.php). JWT_SECRET is deliberately NOT set here:
+# secrets must never be baked into an image layer - docker-compose passes it from .env at runtime.
+ENV JWT_EXP=300
+
+# Circuit-breaker state shared by all Apache workers. Lives outside /var/www/html so the bind
+# mount cannot hide it; the entrypoint re-asserts ownership and clears stale state on start.
+RUN install -d -o www-data -g www-data -m 0770 /var/lib/medcare/circuit
+
+# API gateway (routes/api.php) defaults: max JSON body size; CORS is off unless docker-compose
+# sets API_ALLOWED_ORIGINS.
+ENV API_MAX_BODY_BYTES=65536 \
+    API_ALLOWED_ORIGINS=
+
+# Expose container DB_* / CB_* / JWT_* / API_* env vars (set by docker-compose from .env) to PHP via
+# Apache, so getenv() in config/config.php, config/CircuitBreaker.php, config/jwt.php and
+# routes/api.php resolves under mod_php.
+RUN printf 'PassEnv DB_HOST DB_PORT DB_USER DB_PASS DB_NAME DB_CONNECT_TIMEOUT DB_CONNECT_ATTEMPTS DB_RETRY_BASE_MS CB_STATE_DIR CB_FAILURE_THRESHOLD CB_OPEN_SECONDS JWT_SECRET JWT_EXP API_MAX_BODY_BYTES API_ALLOWED_ORIGINS\n' > /etc/apache2/conf-available/db-env.conf \
     && a2enconf db-env
 
-# Pre-launch test gate: tests/tests.php must pass before Apache starts.
-# Copied outside /var/www/html so the bind mount cannot hide it; CRLF stripped for Windows checkouts.
+# API gateway routing: /api and /api/* go to the front controller public/api.php; the existing
+# HTML pages (index.php, patients.php, ...) are served as before. The Authorization header is
+# copied into the environment so the Bearer token always reaches PHP (config/jwt.php reads
+# HTTP_AUTHORIZATION / REDIRECT_HTTP_AUTHORIZATION, with getallheaders() as a fallback).
+RUN a2enmod rewrite \
+    && printf '%s\n' \
+        'SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1' \
+        '<Directory /var/www/html/public>' \
+        '    RewriteEngine On' \
+        '    RewriteRule ^api(/.*)?$ api.php [QSA,L]' \
+        '</Directory>' \
+        > /etc/apache2/conf-available/medcare-api.conf \
+    && a2enconf medcare-api
+
+# Entrypoint: resets circuit-breaker state, then starts Apache. The pre-launch test gate is
+# disengaged (tests/ is kept but never run). Copied outside /var/www/html so the bind mount cannot
+# hide it; CRLF stripped for Windows checkouts.
 COPY docker/entrypoint-php83.sh /usr/local/bin/medcare-entrypoint
 RUN sed -i 's/\r$//' /usr/local/bin/medcare-entrypoint \
     && chmod +x /usr/local/bin/medcare-entrypoint

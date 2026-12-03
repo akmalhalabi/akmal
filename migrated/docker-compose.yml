@@ -32,5 +32,31 @@ services:
       DB_PASS: ${DB_PASS:?DB_PASS is not set in .env}
       # PHP 8.3 target points at the migrated (strict-mode) database
       DB_NAME: ${DB_NAME_MIGRATED:?DB_NAME_MIGRATED is not set in .env}
+      # Resilience (config/CircuitBreaker.php). Override any of these in .env.
+      # Connect: timeout per attempt (s), attempts per request, first backoff ceiling (ms, jittered).
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-3}
+      DB_CONNECT_ATTEMPTS: ${DB_CONNECT_ATTEMPTS:-2}
+      DB_RETRY_BASE_MS: ${DB_RETRY_BASE_MS:-200}
+      # Circuit breaker: open after N consecutive connection failures, fail fast for N seconds.
+      CB_FAILURE_THRESHOLD: ${CB_FAILURE_THRESHOLD:-5}
+      CB_OPEN_SECONDS: ${CB_OPEN_SECONDS:-30}
+      CB_STATE_DIR: /var/lib/medcare/circuit
+      # JWT auth (config/jwt.php). JWT_SECRET falls back to the older JWT key in .env.
+      # Empty secret => the app fails closed (nobody can sign in), it does not run unauthenticated.
+      JWT_SECRET: ${JWT_SECRET:-${JWT:-}}
+      JWT_EXP: ${JWT_EXP:-300}
+      # API gateway (routes/api.php, served at http://localhost:8083/api/...). Routes: routes/routes.php.
+      # API_ALLOWED_ORIGINS: comma-separated browser origins allowed by CORS ("*" = any); empty = off.
+      API_ALLOWED_ORIGINS: ${API_ALLOWED_ORIGINS:-}
+      API_MAX_BODY_BYTES: ${API_MAX_BODY_BYTES:-65536}
+    # /api/health (gateway, same contract as public/health.php): 200 when the database is reachable,
+    # 503 while the circuit is open. Probing through the gateway also proves the /api rewrite works.
+    # start_period: Apache start-up only (the pre-launch test gate is disengaged).
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1/api/health', false, stream_context_create(['http' => ['timeout' => 8]])) === false ? 1 : 0);"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     volumes:
       - .:/var/www/html

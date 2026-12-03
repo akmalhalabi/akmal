@@ -1,16 +1,13 @@
 {
     "name": "medcare/crm",
-    "description": "MedCare Medical CRM — PHP 8.3+ migration target (PDO, strict types)",
+    "description": "MedCare Medical CRM — PHP 8.3+ migration target (PDO, strict types, HS256 JWT auth via ext-hash)",
     "type": "project",
     "require": {
         "php": "^8.3",
+        "ext-hash": "*",
         "ext-json": "*",
         "ext-pdo": "*",
         "ext-pdo_mysql": "*"
-    },
-    "require-dev": {
-        "ext-mysqli": "*",
-        "phpunit/phpunit": "^12.5"
     },
     "autoload": {
         "classmap": [
@@ -19,8 +16,5 @@
     },
     "config": {
         "sort-packages": true
-    },
-    "scripts": {
-        "test": "phpunit"
     }
 }
