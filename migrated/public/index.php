@@ -17,17 +17,28 @@ if (($_GET['action'] ?? '') === 'logout') {
     exit;
 }
 
+// Session left over from an expired / missing / tampered JWT: end it so the login form is shown.
+// (This page is the only one reachable without a token.)
+if (isset($_SESSION['user_id']) && !auth_check()) {
+    logout_user();
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['username'])) {
     // Non-string input (missing field, or username[]=x) must not reach the string-typed
     // authenticate_user() signature, which would throw a TypeError under PHP 8.
     $username = is_string($_POST['username']) ? trim($_POST['username']) : '';
     $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
 
-    if (authenticate_user($username, $password)) {
-        header('Location: patients.php');
-        exit;
-    } else {
+    try {
+        if (authenticate_user($username, $password)) {
+            header('Location: patients.php');
+            exit;
+        }
         $error = 'Invalid clinic credentials.';
+    } catch (RuntimeException) {
+        // jwt_issue() refuses to sign without JWT_SECRET, or the DB circuit is open; the cause is
+        // already in the error log (never shown to the user).
+        $error = 'Sign-in is temporarily unavailable. Please contact your administrator.';
     }
 }
 ?>
@@ -43,7 +54,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['username']
         <p style="color:red;"><?php echo htmlspecialchars($error); ?></p>
     <?php endif; ?>
 
-    <?php if (current_user_id() > 0): ?>
+    <?php if (auth_check()): ?>
         <p>Logged in as <strong><?php echo htmlspecialchars((string) ($_SESSION['full_name'] ?? '')); ?></strong> (Tenant #<?php echo current_tenant_id(); ?>)</p>
         <ul>
             <li><a href="patients.php">Patients Directory</a></li>
