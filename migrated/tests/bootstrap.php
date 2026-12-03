@@ -40,5 +40,12 @@ if ($testDb !== false && $testDb !== '') {
     putenv('DB_NAME=' . $testDb);
 }
 
+// Keep the DB circuit breaker's state private to this run, so a tripped breaker from an earlier
+// run (or from the live application) can never turn into test errors, and tests never trip the
+// application's breaker. docker/entrypoint-php83.sh sets its own throwaway dir for the gate.
+if ((string) getenv('CB_STATE_DIR') === '') {
+    putenv('CB_STATE_DIR=' . sys_get_temp_dir() . '/medcare-circuit-test-' . getmypid());
+}
+
 require __DIR__ . '/Support/legacy_php8_shims.php';
 require dirname(__DIR__) . '/vendor/autoload.php';

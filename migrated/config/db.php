@@ -14,9 +14,60 @@ declare(strict_types=1);
  *     $row  = db_fetch_one($stmt);
  *
  * Multi-table writes MUST be wrapped with db_transaction() (or db_begin/db_commit/db_rollback).
+ *
+ * Resilience (config/CircuitBreaker.php): connecting goes through the shared "db" circuit breaker
+ * with a bounded connect timeout and jittered retries for transient network errors. While the
+ * circuit is open, db_connect() throws CircuitOpenException (a RuntimeException) immediately
+ * instead of tying up a worker on a dead host. Only the CONNECT is retried - queries and writes
+ * are never replayed, so a payment can never be recorded twice.
  */
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/CircuitBreaker.php';
+
+/**
+ * MySQL client error codes meaning "the server could not be reached or the link dropped".
+ * These are worth retrying and are counted by the breaker when seen on an open connection.
+ * (Auth/unknown-database errors are not here: retrying them cannot succeed.)
+ */
+const DB_TRANSIENT_ERROR_CODES = [
+    1040, // ER_CON_COUNT_ERROR: too many connections
+    1053, // ER_SERVER_SHUTDOWN
+    2002, // CR_CONNECTION_ERROR: refused / socket
+    2003, // CR_CONN_HOST_ERROR: cannot connect (timeout)
+    2005, // CR_UNKNOWN_HOST: DNS (often transient in containers)
+    2006, // CR_SERVER_GONE_ERROR
+    2013, // CR_SERVER_LOST
+];
+
+/**
+ * Driver error code of a PDOException.
+ *
+ * Observed with pdo_mysql on PHP 8.3: a failed `new PDO()` has getCode() === driver code (int);
+ * a failed query has getCode() === SQLSTATE string. errorInfo[1] holds the driver code in both.
+ */
+function db_driver_error_code(PDOException $e): ?int
+{
+    if (isset($e->errorInfo[1]) && is_int($e->errorInfo[1])) {
+        return $e->errorInfo[1];
+    }
+    return is_int($e->getCode()) ? $e->getCode() : null;
+}
+
+function db_is_transient_error(Throwable $e): bool
+{
+    return $e instanceof PDOException
+        && in_array(db_driver_error_code($e), DB_TRANSIENT_ERROR_CODES, true);
+}
+
+/**
+ * The shared breaker guarding the database (state is shared by all PHP workers).
+ */
+function db_circuit_breaker(): CircuitBreaker
+{
+    static $breaker = null;
+    return $breaker ??= CircuitBreaker::fromEnvironment('db');
+}
 
 /**
  * Returns the shared PDO connection, creating it on first use.
@@ -47,23 +98,35 @@ function db_connect(): PDO
         (string) DB_NAME
     );
 
-    try {
-        $pdo = new PDO($dsn, (string) DB_USER, (string) DB_PASS, [
+    $connect = static function () use ($dsn): PDO {
+        $conn = new PDO($dsn, (string) DB_USER, (string) DB_PASS, [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
             // mysql_* always returned strings; keep that so strict_types callers
             // (e.g. htmlspecialchars($row['id'])) do not start throwing TypeErrors.
             PDO::ATTR_STRINGIFY_FETCHES  => true,
+            // Bound the connect so a dead host cannot hang an Apache worker.
+            PDO::ATTR_TIMEOUT            => env_positive_int('DB_CONNECT_TIMEOUT', 3),
         ]);
 
         // Preserve legacy session behaviour (legacy data relies on non-strict mode,
         // e.g. '0000-00-00' dates). Tighten this once the data has been cleaned.
-        $pdo->exec("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");
+        $conn->exec("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");
+
+        return $conn;
+    };
+
+    try {
+        $pdo = db_circuit_breaker()->call(
+            static fn (): PDO => RetryPolicy::fromEnvironment()->run($connect, 'db_is_transient_error')
+        );
+    } catch (CircuitOpenException $e) {
+        // Already logged on the transition to open; do not flood the log once per request.
+        throw $e;
     } catch (PDOException $e) {
-        $pdo = null;
         // Do not echo/log the driver message: it can contain host and user names.
-        error_log('[DB ERROR] Connection failed (SQLSTATE ' . $e->getCode() . ')');
+        error_log('[DB ERROR] Connection failed (driver code ' . (db_driver_error_code($e) ?? 'n/a') . ')');
         throw new RuntimeException('Database connection failed.', 0, $e);
     }
 
@@ -103,6 +166,10 @@ function db_query(string $sql, array $params = []): PDOStatement|false
     } catch (PDOException $e) {
         db_last_statement(false, true);
         db_log_error($e, $sql);
+        // A dropped link counts against the breaker; ordinary SQL errors do not. Never retried here.
+        if (db_is_transient_error($e)) {
+            db_circuit_breaker()->recordFailure();
+        }
         return false;
     }
 
